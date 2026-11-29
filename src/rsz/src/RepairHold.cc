@@ -75,6 +75,7 @@ bool RepairHold::repairHold(
   sta_->checkSlewsPreamble();
   sta_->checkCapacitancesPreamble(sta_->scenes());
   sta::LibertyCell* buffer_cell = findHoldBuffer();
+  populateHoldBufferCandidates(buffer_cell);
 
   sta_->findRequireds();
   sta::VertexSet& ends = sta_->search()->endpoints();
@@ -116,6 +117,7 @@ void RepairHold::repairHold(const sta::Pin* end_pin,
   sta_->checkSlewsPreamble();
   sta_->checkCapacitancesPreamble(sta_->scenes());
   sta::LibertyCell* buffer_cell = findHoldBuffer();
+  populateHoldBufferCandidates(buffer_cell);
 
   sta::Vertex* end = graph_->pinLoadVertex(end_pin);
   sta::VertexSeq ends;
@@ -200,6 +202,117 @@ sta::LibertyCell* RepairHold::findHoldBuffer()
   }
 
   return best_buffer.cell;
+}
+
+void RepairHold::populateHoldBufferCandidates(sta::LibertyCell* primary_buffer)
+{
+  hold_buffer_candidates_.clear();
+  if (primary_buffer == nullptr) {
+    return;
+  }
+
+  struct CandEntry
+  {
+    float hold_delay;
+    float metric;
+    float area;
+    sta::LibertyCell* cell;
+  };
+  std::vector<CandEntry> pool;
+
+  auto add_list = [&](const sta::LibertyCellSeq& cells) {
+    for (sta::LibertyCell* cell : cells) {
+      const float area = cell->area();
+      if (area > 0.0f) {
+        const float d = bufferHoldDelay(cell);
+        if (d > 0.0f) {
+          pool.push_back({d, d / area, area, cell});
+        }
+      }
+    }
+  };
+
+  if (resizer_->disable_buffer_pruning_) {
+    add_list(resizer_->buffer_cells_);
+  } else {
+    sta::LibertyCellSeq delay_buffers;
+    filterHoldBuffers(delay_buffers);
+    add_list(delay_buffers);
+
+    // Also include standard non-delay buffers so tight-setup nets that cannot
+    // accommodate even the smallest DLY cell can still use a fast BUF cell.
+    sta::LibertyCellSeq all_buffers;
+    resizer_->getBufferList(all_buffers);
+    int best_vt_index = -1;
+    if (!resizer_->lib_data_->sorted_vt_categories.empty()) {
+      best_vt_index
+          = resizer_->lib_data_->sorted_vt_categories[0].first.vt_index;
+    }
+    int best_height = std::numeric_limits<int>::max();
+    odb::dbSite* best_site = nullptr;
+    for (const auto& site_data : resizer_->lib_data_->cells_by_site) {
+      if (site_data.first->getHeight() < best_height) {
+        best_height = site_data.first->getHeight();
+        best_site = site_data.first;
+      }
+    }
+    sta::LibertyCellSeq std_buffers;
+    if (!addMatchingBuffers(all_buffers,
+                            std_buffers,
+                            best_vt_index,
+                            best_site,
+                            false,
+                            true,
+                            true,
+                            false)) {
+      addMatchingBuffers(all_buffers,
+                         std_buffers,
+                         best_vt_index,
+                         best_site,
+                         false,
+                         false,
+                         false,
+                         false);
+    }
+    add_list(std_buffers);
+  }
+
+  const float primary_delay = bufferHoldDelay(primary_buffer);
+  hold_buffer_candidates_.push_back(primary_buffer);
+
+  // Keep distinct smaller-delay steps (at least 15% smaller than previous step)
+  // choosing the highest delay/area (and smallest area tie-breaker) per tier.
+  std::ranges::sort(pool, [](const CandEntry& a, const CandEntry& b) {
+    if (a.hold_delay != b.hold_delay) {
+      return a.hold_delay > b.hold_delay;
+    }
+    return a.area < b.area;
+  });
+
+  float last_delay = primary_delay;
+  size_t idx = 0;
+  while (idx < pool.size()) {
+    if (pool[idx].cell == primary_buffer
+        || pool[idx].hold_delay >= last_delay * 0.85f) {
+      idx++;
+      continue;
+    }
+    // Group cells within 15% of pool[idx].hold_delay and pick best metric/area.
+    const float tier_top = pool[idx].hold_delay;
+    size_t best_j = idx;
+    size_t j = idx + 1;
+    while (j < pool.size() && pool[j].hold_delay >= tier_top * 0.85f) {
+      if (pool[j].metric > pool[best_j].metric * 1.05f
+          || (pool[j].metric >= pool[best_j].metric * 0.95f
+              && pool[j].area < pool[best_j].area)) {
+        best_j = j;
+      }
+      j++;
+    }
+    hold_buffer_candidates_.push_back(pool[best_j].cell);
+    last_delay = pool[best_j].hold_delay;
+    idx = j;
+  }
 }
 
 // Only DEL, DLY, and dlygate are supported in current PDKs
@@ -565,10 +678,15 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
 
         if (path_vertex->isDriver(network_)
             && resizer_->okToBufferNet(path_pin)) {
-          sta::PinSeq load_pins;
-          Slacks slacks;
-          mergeInit(slacks);
-          bool loads_have_out_port = false;
+          struct HoldFanoutInfo
+          {
+            sta::Pin* pin;
+            Slacks slacks;
+            bool is_out_port;
+          };
+          std::vector<HoldFanoutInfo> hold_fanouts;
+          Slacks all_slacks;
+          mergeInit(all_slacks);
           sta::VertexOutEdgeIterator edge_iter(path_vertex, graph_);
           while (edge_iter.hasNext()) {
             sta::Edge* edge = edge_iter.next();
@@ -587,79 +705,112 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
                 Slacks fanout_slacks;
                 sta_->slacks(fanout, fanout_slacks);
                 if (allow_setup_violations
-                    || (fanout_slacks[rise_index_][max_index_] - setup_margin
-                            > -(fanout_slacks[rise_index_][min_index_]
-                                - hold_margin)
-                        && fanout_slacks[fall_index_][max_index_] - setup_margin
-                               > -(fanout_slacks[fall_index_][min_index_]
-                                   - hold_margin))) {
-                  load_pins.push_back(load_pin);
-                  mergeInto(fanout_slacks, slacks);
-                  if (network_->direction(load_pin)->isAnyOutput()
-                      && network_->isTopLevelPort(load_pin)) {
-                    loads_have_out_port = true;
+                    || (fanout_slacks[rise_index_][max_index_] > setup_margin
+                        && fanout_slacks[fall_index_][max_index_]
+                               > setup_margin)) {
+                  const bool is_out_port
+                      = network_->direction(load_pin)->isAnyOutput()
+                        && network_->isTopLevelPort(load_pin);
+                  hold_fanouts.push_back({load_pin, {}, is_out_port});
+                  for (int rf : sta::RiseFall::rangeIndex()) {
+                    for (int mm : sta::MinMax::rangeIndex()) {
+                      hold_fanouts.back().slacks[rf][mm]
+                          = fanout_slacks[rf][mm];
+                    }
                   }
+                  mergeInto(fanout_slacks, all_slacks);
                 }
               }
             }
           }
-          if (!load_pins.empty()) {
+          if (!hold_fanouts.empty()) {
             debugPrint(logger_,
                        RSZ,
                        "repair_hold",
                        3,
                        " {} hold_slack={}/{} setup_slack={}/{} fanouts={}",
                        path_vertex->name(network_),
-                       delayAsString(slacks[rise_index_][min_index_], sta_),
-                       delayAsString(slacks[fall_index_][min_index_], sta_),
-                       delayAsString(slacks[rise_index_][max_index_], sta_),
-                       delayAsString(slacks[fall_index_][max_index_], sta_),
-                       load_pins.size());
+                       delayAsString(all_slacks[rise_index_][min_index_], sta_),
+                       delayAsString(all_slacks[fall_index_][min_index_], sta_),
+                       delayAsString(all_slacks[rise_index_][max_index_], sta_),
+                       delayAsString(all_slacks[fall_index_][max_index_], sta_),
+                       hold_fanouts.size());
             sta::Scene* corner = sta_->cmdScene();
-            // Compute load cap as the sum of the pin capacitances that the
-            // inserted hold buffer will drive. Using loadCap on the driver pin
-            // would include the full original-net parasitics which are absent
-            // on the post-split net, causing the guard below to over-reject
-            // valid insertions.
-            float load_cap = 0.0;
-            for (const sta::Pin* load_pin : load_pins) {
-              sta::LibertyPort* load_port = network_->libertyPort(load_pin);
-              if (load_port) {
-                load_cap += load_port->capacitance();
-              }
+            sta::Vertex* path_load = path_vertices[i + 1];
+            odb::Point path_load_loc = db_network_->location(path_load->pin());
+            odb::Point drvr_loc = db_network_->location(path_vertex->pin());
+            odb::Point buffer_loc((drvr_loc.x() + path_load_loc.x()) / 2,
+                                  (drvr_loc.y() + path_load_loc.y()) / 2);
+
+            sta::LibertyCellSeq fallback_cands;
+            if (hold_buffer_candidates_.empty() && buffer_cell != nullptr) {
+              fallback_cands.push_back(buffer_cell);
             }
-            sta::ArcDelay buffer_delays[sta::RiseFall::index_count];
-            sta::Slew buffer_slews[sta::RiseFall::index_count];
-            resizer_->bufferDelays(buffer_cell,
-                                   load_cap,
-                                   corner,
-                                   max_,
-                                   buffer_delays,
-                                   buffer_slews);
-            // setup_slack > -hold_slack
-            if (allow_setup_violations
-                || (slacks[rise_index_][max_index_] - setup_margin
-                        > -(slacks[rise_index_][min_index_] - hold_margin)
-                    && slacks[fall_index_][max_index_] - setup_margin
-                           > -(slacks[fall_index_][min_index_] - hold_margin)
-                    // enough slack to insert the buffer
-                    // setup_slack > buffer_delay
-                    && (slacks[rise_index_][max_index_] - setup_margin)
-                           > buffer_delays[rise_index_]
-                    && (slacks[fall_index_][max_index_] - setup_margin)
-                           > buffer_delays[fall_index_])) {
-              sta::Vertex* path_load = path_vertices[i + 1];
-              odb::Point path_load_loc
-                  = db_network_->location(path_load->pin());
-              odb::Point drvr_loc = db_network_->location(path_vertex->pin());
-              odb::Point buffer_loc((drvr_loc.x() + path_load_loc.x()) / 2,
-                                    (drvr_loc.y() + path_load_loc.y()) / 2);
-              // Despite checking for setup slack to insert the bufffer,
-              // increased slews downstream can increase delays and
-              // reduce setup slack in ways that are too expensive to
-              // predict. Open a journal so a failed hold fix can be
-              // rolled back via journalRestore().
+            const sta::LibertyCellSeq& cands = hold_buffer_candidates_.empty()
+                                                   ? fallback_cands
+                                                   : hold_buffer_candidates_;
+
+            for (sta::LibertyCell* cand_cell : cands) {
+              sta::ArcDelay min_cand_delays[sta::RiseFall::index_count];
+              sta::Slew min_cand_slews[sta::RiseFall::index_count];
+              resizer_->bufferDelays(cand_cell,
+                                     0.0f,
+                                     corner,
+                                     max_,
+                                     min_cand_delays,
+                                     min_cand_slews);
+
+              sta::PinSeq load_pins;
+              Slacks slacks;
+              mergeInit(slacks);
+              bool loads_have_out_port = false;
+              bool includes_path_load = false;
+              float load_cap = 0.0f;
+              for (const HoldFanoutInfo& fi : hold_fanouts) {
+                if (allow_setup_violations
+                    || ((fi.slacks[rise_index_][max_index_] - setup_margin)
+                            > min_cand_delays[rise_index_]
+                        && (fi.slacks[fall_index_][max_index_] - setup_margin)
+                               > min_cand_delays[fall_index_])) {
+                  load_pins.push_back(fi.pin);
+                  mergeInto(const_cast<Slacks&>(fi.slacks), slacks);
+                  if (fi.is_out_port) {
+                    loads_have_out_port = true;
+                  }
+                  if (fi.pin == path_load->pin()) {
+                    includes_path_load = true;
+                  }
+                  sta::LibertyPort* load_port = network_->libertyPort(fi.pin);
+                  if (load_port) {
+                    load_cap += load_port->capacitance();
+                  }
+                }
+              }
+              if (load_pins.empty() || !includes_path_load) {
+                continue;
+              }
+
+              sta::ArcDelay buffer_delays[sta::RiseFall::index_count];
+              sta::Slew buffer_slews[sta::RiseFall::index_count];
+              resizer_->bufferDelays(cand_cell,
+                                     load_cap,
+                                     corner,
+                                     max_,
+                                     buffer_delays,
+                                     buffer_slews);
+              if (!allow_setup_violations
+                  && ((slacks[rise_index_][max_index_] - setup_margin)
+                          <= buffer_delays[rise_index_]
+                      || (slacks[fall_index_][max_index_] - setup_margin)
+                             <= buffer_delays[fall_index_])) {
+                continue;
+              }
+
+              // Open a journal so a hold fix whose wire/slew cost violates
+              // setup can be rolled back and retried with a smaller delay cell.
               resizer_->journalBegin();
+              const int inserted_buffer_count_before = inserted_buffer_count_;
+              const int resize_count_before = resize_count_;
               sta::Slack setup_slack_before = sta_->worstSlack(max_);
               sta::Slack path_setup_before = sta_->slack(path_vertex, max_);
               sta::Slew slew_before = sta_->slew(path_vertex,
@@ -669,7 +820,7 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
               makeHoldDelay(path_vertex,
                             load_pins,
                             loads_have_out_port,
-                            buffer_cell,
+                            cand_cell,
                             buffer_loc);
               sta::Slew slew_after = sta_->slew(path_vertex,
                                                 sta::RiseFallBoth::riseFall(),
@@ -677,19 +828,49 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
                                                 max_);
               sta::Slack setup_slack_after = sta_->worstSlack(max_);
               sta::Slack path_setup_after = sta_->slack(path_vertex, max_);
+              sta::Slack load_setup_after = sta::INF;
+              for (const sta::Pin* lp : load_pins) {
+                sta::Vertex* lv = graph_->pinLoadVertex(lp);
+                if (lv != nullptr) {
+                  load_setup_after
+                      = std::min(load_setup_after, sta_->slack(lv, max_));
+                }
+              }
               float slew_factor
                   = (slew_before > 0) ? slew_after / slew_before : 1.0;
 
+              const bool buffered_cone_violated
+                  = load_setup_after < setup_margin
+                    || (sta::fuzzyLess(path_setup_after, path_setup_before)
+                        && path_setup_after < setup_margin);
+              const double global_wns_tol
+                  = (!buffered_cone_violated) ? 5e-12 : 0.0;
+              const bool global_setup_violated
+                  = sta::fuzzyLess(setup_slack_after,
+                                   setup_slack_before - global_wns_tol)
+                    && setup_slack_after < setup_margin;
+
               if (slew_factor > 1.20
                   || (!allow_setup_violations
-                      && ((sta::fuzzyLess(setup_slack_after, setup_slack_before)
-                           && setup_slack_after < setup_margin)
-                          || (sta::fuzzyLess(path_setup_after, path_setup_before)
-                              && path_setup_after < setup_margin)))) {
+                      && (buffered_cone_violated || global_setup_violated))) {
+                debugPrint(logger_,
+                           RSZ,
+                           "repair_hold",
+                           3,
+                           " rollback {} cell={} slew_factor={:.3f} "
+                           "wns={:.4f}->{:.4f} load_wns={:.4f}",
+                           path_vertex->name(network_),
+                           cand_cell->name(),
+                           slew_factor,
+                           setup_slack_before * 1e9,
+                           setup_slack_after * 1e9,
+                           load_setup_after * 1e9);
                 resizer_->journalRestore();
-                inserted_buffer_count_ = 0;
+                inserted_buffer_count_ = inserted_buffer_count_before;
+                resize_count_ = resize_count_before;
               } else {
                 resizer_->journalEnd();
+                break;
               }
             }
           }
