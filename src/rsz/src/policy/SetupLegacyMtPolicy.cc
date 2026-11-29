@@ -17,6 +17,7 @@
 #include "MoveGenerator.hh"
 #include "OptimizationPolicy.hh"
 #include "OptimizerTypes.hh"
+#include "Rebuffer.hh"
 #include "RerouteGenerator.hh"
 #include "SizeDownFanoutGenerator.hh"
 #include "SizeUpMatchGenerator.hh"
@@ -304,6 +305,7 @@ bool SetupLegacyMtPolicy::tryRepairTarget(
 {
   // Preserve SetupLegacyBase's single-target, move-sequence ordering.  Only
   // the VtSwap/SizeUp move types score their generated candidates in parallel.
+  resizer_.rebuffer().clearLastTreeRebufferRolledBack();
   const Target prepared_target = OptimizationPolicy::prepareTarget(target);
 
   for (const std::unique_ptr<MoveGenerator>& generator_ptr : move_generators_) {
@@ -332,6 +334,10 @@ bool SetupLegacyMtPolicy::tryRepairTarget(
                                     changed,
                                     accepted_type)) {
       return true;
+    }
+    if (generator.type() == MoveType::kTreeRebuffer
+        && resizer_.rebuffer().lastTreeRebufferRolledBack()) {
+      return false;
     }
   }
   return false;

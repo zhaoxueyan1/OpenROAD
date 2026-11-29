@@ -556,6 +556,10 @@ bool SetupLegacyBase::repairPins(
             target, repairs_per_pass, changed, rejected_types, accepted_type)
         && accepted_type.has_value()) {
       chosen_moves->emplace_back(driver_pin, *accepted_type);
+    } else if (resizer_.rebuffer().lastTreeRebufferRolledBack()) {
+      // Tree-rebuffer rollback refreshes parasitics/STA and invalidates
+      // focus_path; stop iterating so caller re-queries fresh timing paths.
+      break;
     }
   }
 
@@ -663,6 +667,7 @@ bool SetupLegacyBase::tryRepairTarget(
     const std::unordered_set<MoveType>* rejected_types,
     std::optional<MoveType>& accepted_type)
 {
+  resizer_.rebuffer().clearLastTreeRebufferRolledBack();
   Target live_target = target;
   sta::Vertex* live_vertex = live_target.vertex(resizer_);
   if (live_vertex != nullptr) {
@@ -700,6 +705,12 @@ bool SetupLegacyBase::tryRepairTarget(
     if (tryCandidateSequence(
             generator, live_target, repairs_per_pass, changed, accepted_type)) {
       return true;
+    }
+    if (type == MoveType::kTreeRebuffer
+        && resizer_.rebuffer().lastTreeRebufferRolledBack()) {
+      // Atomic rollback runs undoEco + updateParasitics + findRequireds, which
+      // invalidates sta::Path pointers stored inside live_target.
+      return false;
     }
   }
   return false;
@@ -772,6 +783,9 @@ bool SetupLegacyBase::repairPath(sta::Path* path,
       break;
     }
     tryRepairPathTarget(target, path_slack, repairs_per_pass, changed);
+    if (resizer_.rebuffer().lastTreeRebufferRolledBack()) {
+      break;
+    }
   }
 
   return changed > 0;

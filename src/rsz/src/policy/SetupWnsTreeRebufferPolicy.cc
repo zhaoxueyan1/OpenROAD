@@ -405,6 +405,17 @@ void SetupWnsTreeRebufferPolicy::repairSetupWnsTreeRebuffer(
 
       if (!applied || changed <= 0 || !accepted_type.has_value()) {
         committer_.commitJournal();
+        if (resizer_.rebuffer().lastTreeRebufferRolledBack()) {
+          // TreeRebufferMove aborted tryRepairTarget early because rollback
+          // invalidated focus_path/expanded; only mark kTreeRebuffer exhausted
+          // so later moves (e.g. kSizeUp) can still run on a refreshed path.
+          rejected_for_endpoint[root_pin].insert(MoveType::kTreeRebuffer);
+          global_exhausted_moves_per_root[root_pin].insert(
+              MoveType::kTreeRebuffer);
+          completed_tree_rebuffer_roots.insert(root_pin);
+          attempted_any_stage = true;
+          break;
+        }
         for (const MoveType move_type : move_sequence_) {
           rejected_for_endpoint[root_pin].insert(move_type);
           global_exhausted_moves_per_root[root_pin].insert(move_type);

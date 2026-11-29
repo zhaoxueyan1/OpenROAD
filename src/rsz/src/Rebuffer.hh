@@ -50,6 +50,14 @@ class Rebuffer : public sta::dbStaState
   bool isRemovableTreeBuffer(sta::Instance* inst) const;
   const sta::Pin* findBufferTreeRootDriver(const sta::Pin* drvr_pin) const;
   int rebufferTreePin(const sta::Pin* drvr_pin);
+  bool lastTreeRebufferRolledBack() const
+  {
+    return last_tree_rebuffer_rolled_back_;
+  }
+  void clearLastTreeRebufferRolledBack()
+  {
+    last_tree_rebuffer_rolled_back_ = false;
+  }
 
  protected:
   void init();
@@ -180,6 +188,7 @@ class Rebuffer : public sta::dbStaState
   static constexpr float relaxation_factor_ = 0.01;
 
   double long_wire_stepping_runtime_ = 0;
+  bool last_tree_rebuffer_rolled_back_ = false;
 
   friend class rsz::BufferCandidate;
   friend class rsz::TreeRebufferCandidate;
