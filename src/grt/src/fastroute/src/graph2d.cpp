@@ -31,6 +31,14 @@ void Graph2D::init(const int x_grid,
 
   h_edges_.resize(boost::extents[x_grid - 1][y_grid]);
   v_edges_.resize(boost::extents[x_grid][y_grid - 1]);
+  h_used_mask_.assign(
+      static_cast<size_t>(std::max(0, x_grid - 1)) * static_cast<size_t>(y_grid),
+      0);
+  v_used_mask_.assign(
+      static_cast<size_t>(x_grid) * static_cast<size_t>(std::max(0, y_grid - 1)),
+      0);
+  h_used_ggrid_.clear();
+  v_used_ggrid_.clear();
 
   for (int x = 0; x < x_grid - 1; x++) {
     for (int y = 0; y < y_grid; y++) {
@@ -90,6 +98,8 @@ void Graph2D::copyRoutingStateFrom(const Graph2D& other,
   v_cap_3D_ = other.v_cap_3D_;
   h_used_ggrid_ = other.h_used_ggrid_;
   v_used_ggrid_ = other.v_used_ggrid_;
+  h_used_mask_ = other.h_used_mask_;
+  v_used_mask_ = other.v_used_mask_;
 
   if (include_ndr_state) {
     h_ndr_nets_ = other.h_ndr_nets_;
@@ -108,11 +118,31 @@ void Graph2D::clear()
 {
   h_edges_.resize(boost::extents[0][0]);
   v_edges_.resize(boost::extents[0][0]);
+  h_used_ggrid_.clear();
+  v_used_ggrid_.clear();
+  h_used_mask_.clear();
+  v_used_mask_.clear();
 }
 
-// Clears the sets of used horizontal and vertical grid cells.
+// Clears the lists of used horizontal and vertical grid cells.
 void Graph2D::clearUsed()
 {
+  for (const auto& [x, y] : h_used_ggrid_) {
+    const size_t idx
+        = static_cast<size_t>(x) * static_cast<size_t>(y_grid_)
+          + static_cast<size_t>(y);
+    if (idx < h_used_mask_.size()) {
+      h_used_mask_[idx] = 0;
+    }
+  }
+  for (const auto& [x, y] : v_used_ggrid_) {
+    const size_t idx
+        = static_cast<size_t>(x) * static_cast<size_t>(y_grid_ - 1)
+          + static_cast<size_t>(y);
+    if (idx < v_used_mask_.size()) {
+      v_used_mask_[idx] = 0;
+    }
+  }
   v_used_ggrid_.clear();
   h_used_ggrid_.clear();
 }
@@ -122,14 +152,14 @@ void Graph2D::rebuildUsedGrids()
   for (int x = 0; x < x_grid_ - 1; x++) {
     for (int y = 0; y < y_grid_; y++) {
       if (h_edges_[x][y].usage > 0) {
-        h_used_ggrid_.insert({x, y});
+        markUsedH(x, y);
       }
     }
   }
   for (int x = 0; x < x_grid_; x++) {
     for (int y = 0; y < y_grid_ - 1; y++) {
       if (v_edges_[x][y].usage > 0) {
-        v_used_ggrid_.insert({x, y});
+        markUsedV(x, y);
       }
     }
   }
@@ -228,12 +258,12 @@ uint16_t Graph2D::getCapV(int x, int y) const
   return v_edges_[x][y].cap;
 }
 
-const std::set<std::pair<int, int>>& Graph2D::getUsedGridsH() const
+const std::vector<std::pair<int, int>>& Graph2D::getUsedGridsH() const
 {
   return h_used_ggrid_;
 }
 
-const std::set<std::pair<int, int>>& Graph2D::getUsedGridsV() const
+const std::vector<std::pair<int, int>>& Graph2D::getUsedGridsV() const
 {
   return v_used_ggrid_;
 }
@@ -271,7 +301,7 @@ void Graph2D::updateEstUsageH(const int x,
       += getCostNDRAware(net, x, y, usage, EdgeDirection::Horizontal);
 
   if (usage > 0) {
-    h_used_ggrid_.insert({x, y});
+    markUsedH(x, y);
   }
 }
 
@@ -302,7 +332,7 @@ void Graph2D::updateEstUsageV(const int x,
       += getCostNDRAware(net, x, y, usage, EdgeDirection::Vertical);
 
   if (usage > 0) {
-    v_used_ggrid_.insert({x, y});
+    markUsedV(x, y);
   }
 }
 
@@ -333,7 +363,7 @@ void Graph2D::addUsageH(const int x, const int y, const int used)
 {
   h_edges_[x][y].usage += used;
   if (used > 0) {
-    h_used_ggrid_.insert({x, y});
+    markUsedH(x, y);
   }
 }
 
@@ -350,7 +380,7 @@ void Graph2D::addUsageV(const int x, const int y, const int used)
 {
   v_edges_[x][y].usage += used;
   if (used > 0) {
-    v_used_ggrid_.insert({x, y});
+    markUsedV(x, y);
   }
 }
 
@@ -394,7 +424,7 @@ void Graph2D::updateUsageH(const int x,
       += getCostNDRAware(net, x, y, usage, EdgeDirection::Horizontal);
 
   if (usage > 0) {
-    h_used_ggrid_.insert({x, y});
+    markUsedH(x, y);
   }
 }
 
@@ -419,7 +449,7 @@ void Graph2D::updateUsageV(const int x,
       += getCostNDRAware(net, x, y, usage, EdgeDirection::Vertical);
 
   if (usage > 0) {
-    v_used_ggrid_.insert({x, y});
+    markUsedV(x, y);
   }
 }
 

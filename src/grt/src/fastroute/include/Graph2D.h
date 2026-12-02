@@ -75,8 +75,8 @@ class Graph2D
   uint16_t getCapH(int x, int y) const;
   uint16_t getCapV(int x, int y) const;
 
-  const std::set<std::pair<int, int>>& getUsedGridsH() const;
-  const std::set<std::pair<int, int>>& getUsedGridsV() const;
+  const std::vector<std::pair<int, int>>& getUsedGridsH() const;
+  const std::vector<std::pair<int, int>>& getUsedGridsV() const;
 
   void addCapH(int x, int y, int cap);
   void addCapV(int x, int y, int cap);
@@ -160,8 +160,32 @@ class Graph2D
 
   utl::Logger* logger_ = nullptr;
 
-  std::set<std::pair<int, int>> h_used_ggrid_;
-  std::set<std::pair<int, int>> v_used_ggrid_;
+  void markUsedH(int x, int y)
+  {
+    const size_t idx
+        = static_cast<size_t>(x) * static_cast<size_t>(y_grid_)
+          + static_cast<size_t>(y);
+    if (idx < h_used_mask_.size() && !h_used_mask_[idx]) {
+      h_used_mask_[idx] = 1;
+      h_used_ggrid_.emplace_back(x, y);
+    }
+  }
+
+  void markUsedV(int x, int y)
+  {
+    const size_t idx
+        = static_cast<size_t>(x) * static_cast<size_t>(y_grid_ - 1)
+          + static_cast<size_t>(y);
+    if (idx < v_used_mask_.size() && !v_used_mask_[idx]) {
+      v_used_mask_[idx] = 1;
+      v_used_ggrid_.emplace_back(x, y);
+    }
+  }
+
+  std::vector<std::pair<int, int>> h_used_ggrid_;
+  std::vector<std::pair<int, int>> v_used_ggrid_;
+  std::vector<uint8_t> h_used_mask_;
+  std::vector<uint8_t> v_used_mask_;
 };
 
 }  // namespace grt

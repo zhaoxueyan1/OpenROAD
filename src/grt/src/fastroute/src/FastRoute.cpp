@@ -2112,11 +2112,14 @@ NetRouteMap FastRouteCore::run()
                                  "timer",
                                  1,
                                  "Congestion iterations: {}");
-    while (total_overflow_ > 0 && i <= overflow_iterations_
+    const int eff_overflow_iters
+        = is_incremental_grt_ ? std::min(overflow_iterations_, 2)
+                              : overflow_iterations_;
+    while (total_overflow_ > 0 && i <= eff_overflow_iters
            && overflow_increases <= max_overflow_increases) {
       if (verbose_) {
         logger_->info(
-            GRT, 102, "Start extra iteration {}/{}", i, overflow_iterations_);
+            GRT, 102, "Start extra iteration {}/{}", i, eff_overflow_iters);
       }
 
       if (THRESH_M > 15) {
@@ -2344,7 +2347,7 @@ NetRouteMap FastRouteCore::run()
 
       // Try disabling NDR nets to fix congestion
       if (total_overflow_ > 0
-          && (i == overflow_iterations_
+          && (i == eff_overflow_iters
               || overflow_increases == max_overflow_increases
               || minofl_stagnant >= 10)) {
         // Compute all the NDR nets involved in congestion
