@@ -1126,6 +1126,61 @@ bool GlobalRouter::isNetRestored(odb::dbNet* db_net) const
          && it->second->areSegmentsRestored();
 }
 
+bool GlobalRouter::restoreExternalNetRoute(odb::dbNet* db_net,
+                                           const GRoute& external_segs)
+{
+  if (db_net == nullptr || external_segs.empty() || !initialized_) {
+    return false;
+  }
+  auto it = db_net_map_.find(db_net);
+  if (it == db_net_map_.end() || it->second == nullptr) {
+    return false;
+  }
+  int net_id = -1;
+  bool exists = false;
+  fastroute_->getNetId(db_net, net_id, exists);
+  if (!exists) {
+    return false;
+  }
+
+  Net* fr_net = it->second;
+  const int num_layers = grid_->getNumLayers();
+  GRoute filtered;
+  filtered.reserve(external_segs.size());
+  for (const GSegment& seg : external_segs) {
+    if (seg.isVia()) {
+      continue;
+    }
+    if (seg.init_layer != seg.final_layer || seg.final_layer < 1
+        || seg.final_layer > num_layers) {
+      continue;
+    }
+    if (seg.init_x != seg.final_x && seg.init_y != seg.final_y) {
+      continue;
+    }
+    filtered.push_back(seg);
+  }
+  if (filtered.empty()) {
+    return false;
+  }
+
+  if (fr_net->areSegmentsRestored()) {
+    updateNetResources(fr_net, /*release_resources=*/true);
+  } else {
+    fastroute_->clearNetRoute(db_net);
+  }
+  db_net->clearGuides();
+  dirty_nets_.erase(db_net);
+  fr_net->setDirtyNet(false);
+  fr_net->clearLastPinPositions();
+  updateNetPins(fr_net);
+
+  routes_[db_net] = std::move(filtered);
+  updateNetResources(fr_net, /*release_resources=*/false);
+  fr_net->setAreSegmentsRestored(true);
+  return true;
+}
+
 odb::dbNet* GlobalRouter::getDbNet(const Net* net) const
 {
   return net != nullptr ? net->getDbNet() : nullptr;

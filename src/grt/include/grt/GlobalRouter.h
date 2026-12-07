@@ -175,6 +175,7 @@ class GlobalRouter
   void loadGuidesFromDB();
   size_t seedRoutesFromExternal(const NetRouteMap& external_routes,
                                 bool allow_congestion = true);
+  bool restoreExternalNetRoute(odb::dbNet* db_net, const GRoute& external_segs);
   bool isNetRestored(odb::dbNet* db_net) const;
   odb::dbNet* getDbNet(const Net* net) const;
   void updateNetResources(Net* net, bool release_resources);

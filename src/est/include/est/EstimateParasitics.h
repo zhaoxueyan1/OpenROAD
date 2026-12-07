@@ -174,6 +174,13 @@ class EstimateParasitics : public sta::dbStaState, public ParasiticsService
   }
   void clearSpefNet(const sta::Net* net);
   void clearSpefNet(const odb::dbNet* net);
+  void markSpefNet(const sta::Net* net)
+  {
+    if (net != nullptr) {
+      spef_nets_.insert(net);
+      parasitics_invalid_.erase(net);
+    }
+  }
   void clearSpefNets()
   {
     spef_nets_.clear();
