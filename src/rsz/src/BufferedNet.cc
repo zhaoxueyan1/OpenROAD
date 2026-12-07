@@ -533,6 +533,14 @@ BufferedNetPtr Resizer::makeBufferedNet(const sta::Pin* drvr_pin,
       return makeBufferedNetSteiner(drvr_pin, corner);
     case est::ParasiticsSrc::kGlobalRouting:
     case est::ParasiticsSrc::kDetailedRouting:
+      if (db_net != nullptr && global_router_ != nullptr) {
+        const auto& routes = global_router_->getRoutes();
+        const auto it = routes.find(db_net);
+        if (global_router_->isNetRestored(db_net) || it == routes.end()
+            || it->second.empty()) {
+          return makeBufferedNetSteiner(drvr_pin, corner);
+        }
+      }
       return makeBufferedNetGroute(drvr_pin, corner);
     case est::ParasiticsSrc::kNone:
       return nullptr;

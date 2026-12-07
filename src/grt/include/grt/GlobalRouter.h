@@ -173,6 +173,10 @@ class GlobalRouter
   // flow functions
   void readGuides(const char* file_name);
   void loadGuidesFromDB();
+  size_t seedRoutesFromExternal(const NetRouteMap& external_routes,
+                                bool allow_congestion = true);
+  bool isNetRestored(odb::dbNet* db_net) const;
+  odb::dbNet* getDbNet(const Net* net) const;
   void updateNetResources(Net* net, bool release_resources);
   void disableCongestedNDRNetsFromRoutes(
       const std::vector<std::pair<odb::dbNet*, int>>& ndr_nets);

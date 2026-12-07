@@ -1067,6 +1067,70 @@ void GlobalRouter::updateNetResources(Net* net, bool release_resources)
   }
 }
 
+size_t GlobalRouter::seedRoutesFromExternal(const NetRouteMap& external_routes,
+                                            bool allow_congestion)
+{
+  int min_layer, max_layer;
+  getMinMaxLayer(min_layer, max_layer);
+  setAllowCongestion(allow_congestion);
+  initFastRoute(min_layer, max_layer, /*check_pin_placement=*/false);
+  routes_.clear();
+  is_congested_ = false;
+
+  const int num_layers = grid_->getNumLayers();
+  size_t seeded_nets = 0;
+  for (const auto& [db_net, segs] : external_routes) {
+    if (db_net == nullptr || segs.empty()) {
+      continue;
+    }
+    auto it = db_net_map_.find(db_net);
+    if (it == db_net_map_.end() || it->second == nullptr) {
+      continue;
+    }
+    int net_id = -1;
+    bool exists = false;
+    fastroute_->getNetId(db_net, net_id, exists);
+    if (!exists) {
+      continue;
+    }
+    GRoute filtered;
+    filtered.reserve(segs.size());
+    for (const GSegment& seg : segs) {
+      if (seg.isVia()) {
+        continue;
+      }
+      if (seg.init_layer != seg.final_layer || seg.final_layer < 1
+          || seg.final_layer > num_layers) {
+        continue;
+      }
+      if (seg.init_x != seg.final_x && seg.init_y != seg.final_y) {
+        continue;
+      }
+      filtered.push_back(seg);
+    }
+    if (filtered.empty()) {
+      continue;
+    }
+    routes_[db_net] = std::move(filtered);
+    updateNetResources(it->second, /*release_resources=*/false);
+    it->second->setAreSegmentsRestored(true);
+    ++seeded_nets;
+  }
+  return seeded_nets;
+}
+
+bool GlobalRouter::isNetRestored(odb::dbNet* db_net) const
+{
+  auto it = db_net_map_.find(db_net);
+  return it != db_net_map_.end() && it->second != nullptr
+         && it->second->areSegmentsRestored();
+}
+
+odb::dbNet* GlobalRouter::getDbNet(const Net* net) const
+{
+  return net != nullptr ? net->getDbNet() : nullptr;
+}
+
 // Disable NDR for any NDR net in ndr_nets that occupies a congested 2D edge,
 // using routes_ segments (real coords) instead of sttrees. This is needed
 // when repairAntennas starts from an uninitialized state where sttrees are
@@ -2014,6 +2078,9 @@ void GlobalRouter::updateResources(const int& init_x,
                                    int used,
                                    odb::dbNet* db_net)
 {
+  if (layer_level < 1 || layer_level > grid_->getNumLayers()) {
+    return;
+  }
   // transform from real position to grid pos of fastrouter
   int x0
       = ((std::min(init_x, final_x) - grid_->getXMin()) / grid_->getTileSize());
@@ -2024,10 +2091,12 @@ void GlobalRouter::updateResources(const int& init_x,
   int y1
       = ((std::max(final_y, init_y) - grid_->getYMin()) / grid_->getTileSize());
 
-  // The last gcell is oversized and includes space that the above
-  // calculation doesn't represent so correct it:
-  x1 = std::min(x1, grid_->getXGrids() - 1);
-  y1 = std::min(y1, grid_->getYGrids() - 1);
+  // Clamp to valid GCell range (including boundary IO ports and oversized last
+  // gcell).
+  x0 = std::clamp(x0, 0, grid_->getXGrids() - 1);
+  y0 = std::clamp(y0, 0, grid_->getYGrids() - 1);
+  x1 = std::clamp(x1, 0, grid_->getXGrids() - 1);
+  y1 = std::clamp(y1, 0, grid_->getYGrids() - 1);
   fastroute_->updateEdge2DAnd3DUsage(x0, y0, x1, y1, layer_level, used, db_net);
 }
 
@@ -5437,8 +5506,19 @@ std::vector<odb::dbNet*> GlobalRouter::getNetsToRoute()
 
 void GlobalRouter::mergeNetsRouting(odb::dbNet* db_net1, odb::dbNet* db_net2)
 {
-  Net* net1 = db_net_map_[db_net1];
-  Net* net2 = db_net_map_[db_net2];
+  auto it1 = db_net_map_.find(db_net1);
+  auto it2 = db_net_map_.find(db_net2);
+  Net* net1 = (it1 != db_net_map_.end()) ? it1->second : nullptr;
+  Net* net2 = (it2 != db_net_map_.end()) ? it2->second : nullptr;
+  if (net1 == nullptr || net2 == nullptr) {
+    return;
+  }
+  if (net1->areSegmentsRestored() || net2->areSegmentsRestored()) {
+    // External/restored routes may not share FastRoute's GCell grid; reroute
+    // the surviving net incrementally instead of geometrically splicing them.
+    addDirtyNet(db_net1);
+    return;
+  }
   // Try to connect the routing of the two nets
   if (connectRouting(db_net1, db_net2)) {
     net1->setIsMergedNet(true);

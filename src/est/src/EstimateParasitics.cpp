@@ -462,9 +462,20 @@ void EstimateParasitics::updateParasitics()
     case ParasiticsSrc::kGlobalRouting:
     case ParasiticsSrc::kDetailedRouting: {
       // TODO: update detailed route for modified nets
-      incr_groute_->updateRoutes();
+      std::vector<grt::Net*> rerouted = incr_groute_->updateRoutes();
+      for (grt::Net* grt_net : rerouted) {
+        odb::dbNet* db_net = global_router_->getDbNet(grt_net);
+        if (db_net == nullptr) {
+          continue;
+        }
+        clearSpefNet(db_net);
+        if (const sta::Net* sta_net = db_network_->dbToSta(db_net)) {
+          parasitics_invalid_.insert(sta_net);
+        }
+      }
+      auto& routes = global_router_->getRoutes();
       for (const sta::Net* net : parasitics_invalid_) {
-        if (isIdealClockNet(net)) {
+        if (isIdealClockNet(net) || isSpefNet(net)) {
           continue;
         }
         debugPrint(logger_,
@@ -473,7 +484,14 @@ void EstimateParasitics::updateParasitics()
                    1,
                    "net {} para is estimated for GR or DR",
                    sdc_network_->pathName(net));
-        estimateGlobalRouteRC(db_network_->staToDb(net));
+        odb::dbNet* db_net = db_network_->staToDb(net);
+        auto iter = routes.find(db_net);
+        if (iter != routes.end() && !iter->second.empty()
+            && !global_router_->isNetRestored(db_net)) {
+          estimateGlobalRouteRC(db_net);
+        } else {
+          estimateWireParasitic(net);
+        }
       }
       break;
     }
@@ -1162,6 +1180,9 @@ void EstimateParasitics::refreshNonSpefParasitics(bool use_grt)
     for (auto& [db_net, route] : global_router_->getRoutes()) {
       sta::Net* cur_net = db_network_->dbToSta(db_net);
       if (cur_net != nullptr && isSpefNet(cur_net)) {
+        continue;
+      }
+      if (global_router_->isNetRestored(db_net)) {
         continue;
       }
       if (!route.empty()) {
