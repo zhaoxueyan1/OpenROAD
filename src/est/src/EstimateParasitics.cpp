@@ -650,6 +650,7 @@ void EstimateParasitics::estimateGlobalRouteParasitics(odb::dbNet* net,
 
 void EstimateParasitics::clearParasitics()
 {
+  clearSpefNets();
   MakeWireParasitics builder(
       logger_, this, sta_, db_->getTech(), block_, global_router_);
   builder.clearParasitics();
