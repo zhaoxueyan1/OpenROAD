@@ -838,6 +838,26 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
               }
               float slew_factor
                   = (slew_before > 0) ? slew_after / slew_before : 1.0;
+              sta::Slew slew_chk = 0.0f;
+              float slew_limit = sta::INF;
+              float slew_slack = sta::INF;
+              const sta::RiseFall* tr_chk = nullptr;
+              const sta::Scene* corner_chk = nullptr;
+              sta_->checkSlew(path_pin,
+                              sta_->scenes(),
+                              max_,
+                              false,
+                              slew_chk,
+                              slew_limit,
+                              slew_slack,
+                              tr_chk,
+                              corner_chk);
+              const bool slew_regressed
+                  = (corner_chk != nullptr && slew_limit > 0.0f)
+                        ? (slew_after > slew_limit
+                           || (slew_after > 0.5f * slew_limit
+                               && slew_factor > 1.20))
+                        : (slew_factor > 1.20);
 
               const bool buffered_cone_violated
                   = load_setup_after < setup_margin
@@ -850,7 +870,7 @@ void RepairHold::repairEndHold(sta::Vertex* end_vertex,
                                    setup_slack_before - global_wns_tol)
                     && setup_slack_after < setup_margin;
 
-              if (slew_factor > 1.20
+              if (slew_regressed
                   || (!allow_setup_violations
                       && (buffered_cone_violated || global_setup_violated))) {
                 debugPrint(logger_,
