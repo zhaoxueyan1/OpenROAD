@@ -51,6 +51,7 @@ class RepairHold : public sta::dbStaState
  private:
   void init();
   sta::LibertyCell* findHoldBuffer();
+  void populateHoldBufferCandidates(sta::LibertyCell* primary_buffer);
   void filterHoldBuffers(sta::LibertyCellSeq& hold_buffers);
   bool addMatchingBuffers(const sta::LibertyCellSeq& buffer_list,
                           sta::LibertyCellSeq& hold_buffers,
@@ -111,6 +112,7 @@ class RepairHold : public sta::dbStaState
   int inserted_buffer_count_ = 0;
   int cloned_gate_count_ = 0;
   double initial_design_area_ = 0;
+  sta::LibertyCellSeq hold_buffer_candidates_;
   const sta::MinMax* min_ = sta::MinMax::min();
   const sta::MinMax* max_ = sta::MinMax::max();
   const int min_index_ = sta::MinMax::minIndex();

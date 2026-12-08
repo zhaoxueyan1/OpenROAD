@@ -2599,6 +2599,7 @@ const sta::Pin* Rebuffer::findBufferTreeRootDriver(
 
 int Rebuffer::rebufferTreePin(const sta::Pin* drvr_pin)
 {
+  last_tree_rebuffer_rolled_back_ = false;
   const sta::Pin* root_pin = findBufferTreeRootDriver(drvr_pin);
   if (!root_pin || network_->isTopLevelPort(root_pin)) {
     return 0;
