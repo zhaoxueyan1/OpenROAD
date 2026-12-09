@@ -625,7 +625,7 @@ void RepairHold::repairHoldPass(sta::VertexSeq& hold_failures,
                   hold_margin,
                   allow_setup_violations);
     pass++;
-    if (inserted_buffer_count_ > max_buffer_count) {
+    if (inserted_buffer_count_ > max_buffer_count || resizer_->overMaxArea()) {
       break;
     }
   }
