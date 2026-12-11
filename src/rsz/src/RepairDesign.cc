@@ -390,6 +390,10 @@ void RepairDesign::repairDesign(
                   static_cast<int>(driver_vertices.size()));
     int max_length = resizer_->metersToDbu(max_wire_length);
     for (int i = driver_vertices.size() - 1; i >= 0; i--) {
+      if (resizer_->overMaxArea()) {
+        logger_->warn(RSZ, 222, "Max utilization reached during repair_design.");
+        break;
+      }
       print_iteration++;
       if (verbose || (print_iteration == 1)) {
         printProgress(print_iteration,
