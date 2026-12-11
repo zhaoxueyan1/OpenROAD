@@ -104,6 +104,9 @@ BufferedNet::BufferedNet(const BufferedNetType type,
   location_ = location;
   load_pin_ = load_pin;
   corner_ = corner;
+  max_load_wire_length_ = 0;
+  buffer_count_ = 0;
+  load_count_ = 1;
 
   sta::Network* network = resizer->network();
   sta::LibertyPort* load_port = network->libertyPort(load_pin);
@@ -156,6 +159,10 @@ BufferedNet::BufferedNet(const BufferedNetType type,
   max_load_slew_ = min(ref->maxLoadSlew(), ref2->maxLoadSlew());
 
   area_ = ref->area() + ref2->area();
+  max_load_wire_length_
+      = max(ref->maxLoadWireLength(), ref2->maxLoadWireLength());
+  buffer_count_ = ref->bufferCount() + ref2->bufferCount();
+  load_count_ = ref->loadCount() + ref2->loadCount();
 }
 
 // wire
@@ -184,6 +191,9 @@ BufferedNet::BufferedNet(const BufferedNetType type,
   max_load_slew_ = ref->maxLoadSlew();
 
   area_ = ref->area();
+  max_load_wire_length_ = length() + ref->maxLoadWireLength();
+  buffer_count_ = ref->bufferCount();
+  load_count_ = ref->loadCount();
 }
 
 // via
@@ -211,6 +221,9 @@ BufferedNet::BufferedNet(const BufferedNetType type,
   max_load_slew_ = ref->maxLoadSlew();
 
   area_ = ref->area();
+  max_load_wire_length_ = ref->maxLoadWireLength();
+  buffer_count_ = ref->bufferCount();
+  load_count_ = ref->loadCount();
 }
 
 // buffer
@@ -240,6 +253,9 @@ BufferedNet::BufferedNet(const BufferedNetType type,
   max_load_slew_ = resizer->maxInputSlew(input, corner);
 
   area_ = ref->area() + buffer_cell_->area();
+  max_load_wire_length_ = 0;
+  buffer_count_ = ref->bufferCount() + 1;
+  load_count_ = ref->loadCount();
 }
 
 void BufferedNet::reportTree(const Resizer* resizer) const
@@ -359,55 +375,6 @@ void BufferedNet::setDelay(FixedDelay delay)
 void BufferedNet::setArrivalDelay(FixedDelay delay)
 {
   arrival_delay_ = delay;
-}
-
-int BufferedNet::bufferCount() const
-{
-  switch (type_) {
-    case BufferedNetType::buffer:
-      return ref_->bufferCount() + 1;
-    case BufferedNetType::wire:
-    case BufferedNetType::via:
-      return ref_->bufferCount();
-    case BufferedNetType::junction:
-      return ref_->bufferCount() + ref2_->bufferCount();
-    case BufferedNetType::load:
-      return 0;
-  }
-  return 0;
-}
-
-int BufferedNet::loadCount() const
-{
-  switch (type_) {
-    case BufferedNetType::buffer:
-      return ref_->loadCount();
-    case BufferedNetType::wire:
-    case BufferedNetType::via:
-      return ref_->loadCount();
-    case BufferedNetType::junction:
-      return ref_->loadCount() + ref2_->loadCount();
-    case BufferedNetType::load:
-      return 1;
-  }
-  return 0;
-}
-
-int BufferedNet::maxLoadWireLength() const
-{
-  switch (type_) {
-    case BufferedNetType::wire:
-      return length() + ref_->maxLoadWireLength();
-    case BufferedNetType::via:
-      return ref_->maxLoadWireLength();
-    case BufferedNetType::junction:
-      return max(ref_->maxLoadWireLength(), ref2_->maxLoadWireLength());
-    case BufferedNetType::load:
-      return 0;
-    case BufferedNetType::buffer:
-      return 0;
-  }
-  return 0;
 }
 
 void BufferedNet::wireRC(const sta::Scene* corner,

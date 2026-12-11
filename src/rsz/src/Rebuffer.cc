@@ -1684,9 +1684,13 @@ static bool isPortBuffer(sta::dbNetwork* network, sta::Instance* inst)
   if (network->libertyCell(inst) && network->libertyCell(inst)->isBuffer()) {
     odb::dbInst* db_inst = network->staToDb(inst);
     for (odb::dbITerm* iterm : db_inst->getITerms()) {
-      if (iterm->getNet() && iterm->getNet()->getITerms().size() == 1
-          && !iterm->getNet()->getBTerms().empty()) {
-        return true;
+      odb::dbNet* net = iterm->getNet();
+      if (net && !net->getBTerms().empty()) {
+        auto iterms = net->getITerms();
+        auto it = iterms.begin();
+        if (it != iterms.end() && ++it == iterms.end()) {
+          return true;
+        }
       }
     }
   }

@@ -185,7 +185,7 @@ class BufferedNet
   BufferedNetPtr ref2() const { return ref2_; }
 
   // repairNet
-  int maxLoadWireLength() const;
+  int maxLoadWireLength() const { return max_load_wire_length_; }
 
   // Rebuffer
   const sta::RiseFallBoth* slackTransition() const
@@ -204,12 +204,12 @@ class BufferedNet
   void setArrivalDelay(FixedDelay delay);
 
   // Downstream buffer count.
-  int bufferCount() const;
+  int bufferCount() const { return buffer_count_; }
 
   // Downstream number of loads.
   // This is distinct from fanout because fanout is seeded from
   // `resizer->portFanoutLoad(load_port)`
-  int loadCount() const;
+  int loadCount() const { return load_count_; }
 
   float area() const { return area_; }
 
@@ -282,6 +282,11 @@ class BufferedNet
 
   // Area of buffers on the buffer tree looking downstream from here
   float area_{0};
+
+  // Precomputed downstream tree aggregates (immutable after construction).
+  int max_load_wire_length_{0};
+  int buffer_count_{0};
+  int load_count_{0};
 
   // Transition we need to consider for buffer delays
   const sta::RiseFallBoth* slack_transitions_ = nullptr;
